@@ -1,3 +1,4 @@
+import hmac
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db, init_db
 from .models import Device, Reading, User
-from .schemas import (DeviceCreate, DeviceOut, ReadingIn, ReadingOut, ScheduleIn, ScheduleOut, Token,
+from .schemas import (DeviceClaim, DeviceCreate, DeviceOut, DeviceRename, ReadingIn, ReadingOut, ScheduleIn, ScheduleOut, Token,
                       UserCreate)
 from .security import (create_token, current_device, current_user, hash_device_key, hash_password,
                        require_admin, verify_password)
@@ -74,9 +75,45 @@ def list_devices(user: User = Depends(current_user)):
     return user.devices
 
 
+@app.post("/api/v1/devices/claim", response_model=DeviceOut)
+def claim_device(body: DeviceClaim, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Link a board to the signed-in user. The claim code comes from the board itself, over
+    the PIN-paired Bluetooth link, so only someone holding the board can claim it."""
+    device = db.get(Device, body.device_id)
+    if (device is None or device.claim_code_hash is None
+            or not hmac.compare_digest(device.claim_code_hash, hash_device_key(body.claim_code))):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown board or wrong claim code")
+    if device.users and user not in device.users:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "This board already belongs to another account. Ask its owner to remove it first.")
+    if user not in device.users:
+        device.users.append(user)
+    if body.name.strip():
+        device.name = body.name.strip()
+    db.commit()
+    return device
+
+
+@app.patch("/api/v1/devices/{device_id}", response_model=DeviceOut)
+def rename_device(device_id: str, body: DeviceRename,
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    device = _owned_device(device_id, user, db)
+    device.name = body.name.strip()
+    db.commit()
+    return device
+
+
+@app.delete("/api/v1/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_device(device_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Unlink the board from this account (its readings stay); it can then be claimed again."""
+    device = _owned_device(device_id, user, db)
+    device.users.remove(user)
+    db.commit()
+
+
 @app.get("/api/v1/devices/{device_id}/readings", response_model=list[ReadingOut])
 def list_readings(device_id: str,
-                  limit: int = Query(100, ge=1, le=1000),
+                  limit: int = Query(100, ge=1, le=5000),
                   since: datetime | None = None,
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     _owned_device(device_id, user, db)
@@ -114,7 +151,8 @@ def admin_create_user(body: UserCreate, db: Session = Depends(get_db)):
 def admin_add_device(body: DeviceCreate, db: Session = Depends(get_db)):
     if db.get(Device, body.device_id):
         raise HTTPException(status.HTTP_409_CONFLICT, "Device exists")
-    device = Device(id=body.device_id, name=body.name or body.device_id, key_hash=hash_device_key(body.key))
+    device = Device(id=body.device_id, name=body.name or body.device_id, key_hash=hash_device_key(body.key),
+                    claim_code_hash=hash_device_key(body.claim_code) if body.claim_code else None)
     if body.owner:
         owner = db.scalar(select(User).where(User.username == body.owner))
         if owner is None:

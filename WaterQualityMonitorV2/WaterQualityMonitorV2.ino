@@ -3,7 +3,8 @@
  * ------------------------------------------------------------------
  * First boot (first_run == true in NVS):
  *   Starts BLE setup mode. The mobile app connects (6-digit PIN from
- *   device_secret.h), writes Wi-Fi SSID + password and sends "SAVE".
+ *   device_secret.h), reads the device id + claim code (to add the board to
+ *   the user's account), writes Wi-Fi SSID + password and sends "SAVE".
  *   The board tests the credentials, stores them, sets first_run = false
  *   and reboots.
  * Normal boot:
@@ -35,6 +36,9 @@
 #include "device_secret.h"
 #else
 #error "device_secret.h missing: run  python tools/provision.py  to generate this board's identity"
+#endif
+#ifndef CLAIM_CODE
+#error "device_secret.h has no CLAIM_CODE: re-run  python tools/provision.py --force  (boards are now claimed from the app)"
 #endif
 
 // Defined before any function so the Arduino builder's auto-generated prototypes can see it.
@@ -165,21 +169,24 @@ void fetchSchedule() {
     prefs.begin("schedule", false);
     prefs.putInt("freq_count", count);
     prefs.end();
-    Serial.printf("New schedule: %d sends per day (every %d min)\n", count, 1440 / count);
+    Serial.printf("New schedule: %d sends per day (about every %.1f min)\n", count, 1440.0f / count);
   }
 }
 
-// Fires once, in the first 30 s of each scheduled minute (same rule as the original firmware).
+// Fires once, in the first 30 s of each scheduled minute. The frequencyCount slots are spread
+// evenly over the 1440 minutes of the day, so counts that do not divide 1440 (e.g. 7 or
+// 1000 a day) are still evenly spaced.
 bool transmissionDue(int &index) {
   time_t now = time(nullptr);
   if (now < 1000000000) return false;            // clock not set yet
   struct tm t; localtime_r(&now, &t);
   if (t.tm_mday != lastDay) { lastDay = t.tm_mday; lastTriggeredMinute = -1; }
   int minuteOfDay = t.tm_hour * 60 + t.tm_min;
-  int intervalMin = max(1, 1440 / frequencyCount);
-  if (minuteOfDay % intervalMin != 0 || t.tm_sec >= 30 || minuteOfDay == lastTriggeredMinute) return false;
-  index = minuteOfDay / intervalMin;
-  if (index >= frequencyCount) return false;
+  // A new slot starts in this minute when floor(m * count / 1440) steps up, which is
+  // exactly when (m * count) mod 1440 < count.
+  long scaled = (long)minuteOfDay * frequencyCount;
+  if (scaled % 1440 >= frequencyCount || t.tm_sec >= 30 || minuteOfDay == lastTriggeredMinute) return false;
+  index = scaled / 1440;
   lastTriggeredMinute = minuteOfDay;
   return true;
 }
@@ -355,7 +362,10 @@ void runSetupMode() {
   statusChar->setValue("READY");
   BLECharacteristic *infoC = svc->createCharacteristic(INFO_UUID, BLECharacteristic::PROPERTY_READ);
   infoC->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
-  infoC->setValue((String("{\"device_id\":\"") + DEVICE_ID + "\",\"fw\":\"" FIRMWARE_VERSION "\"}").c_str());
+  // Readable only over the PIN-paired, encrypted link: the claim code lets the app add this
+  // board to the signed-in account (POST /api/v1/devices/claim).
+  infoC->setValue((String("{\"device_id\":\"") + DEVICE_ID + "\",\"claim_code\":\"" CLAIM_CODE
+                   "\",\"fw\":\"" FIRMWARE_VERSION "\"}").c_str());
   svc->start();
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(SVC_UUID);

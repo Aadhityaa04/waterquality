@@ -1,5 +1,5 @@
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 
@@ -42,6 +42,18 @@ def get_db():
         db.close()
 
 
+# Columns added after the first release: create_all() only creates missing tables, so
+# existing databases get these with ALTER TABLE (idempotent, runs at every start-up).
+ADDED_COLUMNS = {"devices": {"claim_code_hash": "VARCHAR(64)"}}
+
+
 def init_db():
     from . import models  # noqa: F401  (registers tables)
     Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in ADDED_COLUMNS.items():
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

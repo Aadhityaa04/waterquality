@@ -108,3 +108,44 @@ def test_database_url_normalization():
 def test_no_token(client):
     assert client.get("/api/v1/devices").status_code == 401
     assert client.get("/api/v1/devices", headers={"Authorization": "Bearer garbage"}).status_code == 401
+
+
+def test_claim_rename_remove(client):
+    claim = "c" * 22
+    manage.main(["add-device", "wq-claim001", "q" * 43, "--claim-code", claim])
+    ha, hb = auth(client, "alice", "alice-password"), auth(client, "bob", "bob-password1")
+    url = "/api/v1/devices/claim"
+    # wrong code / unknown board / not signed in
+    assert client.post(url, json={"device_id": "wq-claim001", "claim_code": "x" * 22}, headers=hb).status_code == 403
+    assert client.post(url, json={"device_id": "wq-nope0001", "claim_code": claim}, headers=hb).status_code == 403
+    assert client.post(url, json={"device_id": "wq-claim001", "claim_code": claim}).status_code == 401
+    # bob claims and names it; claiming again is harmless
+    r = client.post(url, json={"device_id": "wq-claim001", "claim_code": claim, "name": "Pond"}, headers=hb)
+    assert r.status_code == 200 and r.json()["name"] == "Pond"
+    assert client.post(url, json={"device_id": "wq-claim001", "claim_code": claim}, headers=hb).status_code == 200
+    # alice cannot take it over
+    assert client.post(url, json={"device_id": "wq-claim001", "claim_code": claim}, headers=ha).status_code == 409
+    # rename, then remove: afterwards alice can claim it
+    assert client.patch("/api/v1/devices/wq-claim001", json={"name": "Pond 2"}, headers=hb).json()["name"] == "Pond 2"
+    assert client.patch("/api/v1/devices/wq-claim001", json={"name": "x"}, headers=ha).status_code == 404
+    assert client.delete("/api/v1/devices/wq-claim001", headers=hb).status_code == 204
+    assert [d["id"] for d in client.get("/api/v1/devices", headers=hb).json()] == []
+    assert client.post(url, json={"device_id": "wq-claim001", "claim_code": claim}, headers=ha).status_code == 200
+
+
+def test_added_column_migration(tmp_path):
+    """An old database without devices.claim_code_hash gets the column at start-up."""
+    import sqlalchemy as sa
+    from app import db as dbmod
+    eng = sa.create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as c:
+        c.execute(sa.text("CREATE TABLE devices (id VARCHAR(32) PRIMARY KEY, name VARCHAR(100), key_hash VARCHAR(64), "
+                          "frequency_count INTEGER, created_at DATETIME, last_seen DATETIME)"))
+    old = dbmod.engine
+    dbmod.engine = eng
+    try:
+        dbmod.init_db()
+        dbmod.init_db()   # idempotent
+    finally:
+        dbmod.engine = old
+    assert "claim_code_hash" in {c["name"] for c in sa.inspect(eng).get_columns("devices")}

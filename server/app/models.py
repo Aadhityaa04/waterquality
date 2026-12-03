@@ -30,6 +30,9 @@ class Device(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)          # e.g. "wq-3f9a1c2b"
     name: Mapped[str] = mapped_column(String(100), default="")
     key_hash: Mapped[str] = mapped_column(String(64))                      # sha256 of the device secret
+    # sha256 of the one-time claim code the board shows over Bluetooth after PIN pairing;
+    # the app sends it to /devices/claim to link the board to the signed-in user.
+    claim_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     frequency_count: Mapped[int] = mapped_column(Integer, default=24)     # transmissions per day
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

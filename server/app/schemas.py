@@ -55,8 +55,19 @@ class UserCreate(BaseModel):
 class DeviceCreate(BaseModel):
     device_id: str = Field(..., min_length=3, max_length=32)
     key: str = Field(..., min_length=32)
+    claim_code: str | None = Field(None, min_length=16)
     name: str = ""
     owner: str | None = None
+
+
+class DeviceClaim(BaseModel):
+    device_id: str = Field(..., min_length=3, max_length=32)
+    claim_code: str = Field(..., min_length=16, max_length=128)
+    name: str = Field("", max_length=100)
+
+
+class DeviceRename(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
 
 
 class ScheduleIn(BaseModel):

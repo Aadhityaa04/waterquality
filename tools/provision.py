@@ -1,19 +1,26 @@
-"""Give a board its own identity, then (optionally) build + flash it.
+"""Give a board its own identity, register it on the server, then (optionally) flash it.
 
 What it does
-  1. Generates a device id ("wq-" + 8 hex chars) and a 256-bit random secret key.
+  1. Generates a device id ("wq-" + 8 hex chars), a 256-bit secret key, a one-time claim
+     code and a 6-digit Bluetooth PIN.
   2. Writes them to WaterQualityMonitorV2/device_secret.h (git-ignored), which the
-     firmware compiles in. The key exists only in that header, on the board, and as
-     a SHA-256 hash in the server database.
-  3. Registers the device in the server database (if --server-dir is given and the
-     server runs on this machine), otherwise prints the manage.py command to run there.
+     firmware compiles in. The key and claim code exist only in that header, on the
+     board, and as SHA-256 hashes in the server database.
+  3. Registers the board on the server with no owner: whoever pairs with it in the app
+     (using the PIN on its label) adds it to their account with the claim code.
   4. With --port, compiles and uploads the firmware with arduino-cli.
 
+Registering (pick one)
+  --server-url URL   via the admin API (needs the WQ_ADMIN_TOKEN env var)
+  --server-dir DIR   directly, when the server database is reachable from this machine
+  --sql              print SQL to run on the database (contains only hashes)
+
 Usage
-  python tools/provision.py --owner alice --name "Tank 1" --server-dir server --port COM16
-  python tools/provision.py --owner alice --server-url https://waterquality-api-hr8d.onrender.com --port COM16
+  python tools/provision.py --server-url https://waterquality-api-hr8d.onrender.com --port COM16
+  python tools/provision.py --sql --port COM16
 """
 import argparse
+import hashlib
 import json
 import os
 import urllib.error
@@ -38,21 +45,56 @@ def find_arduino_cli() -> str | None:
     return str(ide) if ide.exists() else None
 
 
+def find_libraries() -> Path | None:
+    """The Arduino sketchbook's libraries folder (OneDrive moves Documents on many PCs)."""
+    home = Path.home()
+    for docs in (home / "OneDrive/Documents", home / "Documents"):
+        libs = docs / "Arduino/libraries"
+        if (libs / "ArduinoJson").exists():
+            return libs
+    return None
+
+
+def sha256(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--name", default="", help="friendly name shown in the app")
-    p.add_argument("--owner", help="username that may see this device")
+    p.add_argument("--name", default="", help="default name (the app asks for one when adding the board)")
+    p.add_argument("--owner", help="optional: link to this user now instead of claiming from the app")
     p.add_argument("--server-url", help="e.g. https://waterquality-api-hr8d.onrender.com (needs WQ_ADMIN_TOKEN env var)")
     p.add_argument("--server-dir", help="path to the server folder, to register the device directly")
+    p.add_argument("--sql", action="store_true", help="print SQL that registers the board (hashes only)")
     p.add_argument("--port", help="serial port to flash, e.g. COM16; omit to skip flashing")
+    p.add_argument("--flash-only", action="store_true", help="flash the existing device_secret.h, no new identity")
     p.add_argument("--force", action="store_true", help="overwrite an existing device_secret.h")
     args = p.parse_args()
 
-    if HEADER.exists() and not args.force:
-        sys.exit(f"{HEADER} already exists (this board may already be provisioned). Use --force for a new identity.")
+    if args.flash_only:
+        if not HEADER.exists():
+            sys.exit(f"{HEADER} does not exist; provision the board first.")
+    else:
+        if HEADER.exists() and not args.force:
+            sys.exit(f"{HEADER} already exists (this board may already be provisioned). Use --force for a new identity.")
+        provision(args)
 
+    if args.port:
+        cli = find_arduino_cli()
+        if not cli:
+            sys.exit("arduino-cli not found; build and upload from the Arduino IDE instead.")
+        cmd = [cli, "compile", "--fqbn", FQBN, "--upload", "-p", args.port]
+        libs = find_libraries()
+        if libs:
+            cmd += ["--libraries", str(libs)]
+        subprocess.run(cmd + [str(SKETCH)], check=True)
+        print(f"Flashed {SKETCH.name} to {args.port}")
+
+
+def provision(args):
     device_id = "wq-" + secrets.token_hex(4)
     device_key = secrets.token_urlsafe(32)
+    claim_code = secrets.token_urlsafe(16)
     ble_pin = 100000 + secrets.randbelow(900000)   # 6-digit pairing PIN for first-boot setup
 
     HEADER.write_text(
@@ -60,47 +102,48 @@ def main():
         "#pragma once\n"
         f'#define DEVICE_ID  "{device_id}"\n'
         f'#define DEVICE_KEY "{device_key}"\n'
+        f'#define CLAIM_CODE "{claim_code}"\n'
         f"#define BLE_PIN    {ble_pin}\n",
         encoding="utf-8",
     )
     print(f"Wrote {HEADER}")
-    print(f"Device id:          {device_id}")
-    print(f"Bluetooth setup PIN: {ble_pin}   <- put this on a label on the board")
+    print(f"Device id:           {device_id}")
+    print(f"Bluetooth setup PIN: {ble_pin:06d}   <- put this on a label on the board")
 
-    cmd = ["add-device", device_id, device_key]
-    if args.name:
-        cmd += ["--name", args.name]
-    if args.owner:
-        cmd += ["--owner", args.owner]
-
-    if args.server_url:
+    name = args.name or device_id
+    if args.sql:
+        q = lambda v: "'" + v.replace("'", "''") + "'"
+        print("\nRegister it by running this SQL on the server database:")
+        print("INSERT INTO devices (id, name, key_hash, claim_code_hash, frequency_count, created_at) "
+              f"VALUES ({q(device_id)}, {q(name)}, {q(sha256(device_key))}, {q(sha256(claim_code))}, 24, now());")
+        if args.owner:
+            print("INSERT INTO user_devices (user_id, device_id) "
+                  f"SELECT id, {q(device_id)} FROM users WHERE username = {q(args.owner)};")
+    elif args.server_url:
         token = os.environ.get("WQ_ADMIN_TOKEN")
         if not token:
+            HEADER.unlink()
             sys.exit("Set the WQ_ADMIN_TOKEN environment variable (copy it from the Render dashboard).")
-        payload = json.dumps({"device_id": device_id, "key": device_key, "name": args.name,
-                              "owner": args.owner}).encode()
+        payload = json.dumps({"device_id": device_id, "key": device_key, "claim_code": claim_code,
+                              "name": args.name, "owner": args.owner}).encode()
         req = urllib.request.Request(args.server_url.rstrip("/") + "/api/v1/admin/devices", data=payload,
                                      headers={"Content-Type": "application/json", "X-Admin-Token": token},
                                      method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=90) as resp:   # free Render instances take ~50 s to wake
                 print(f"Registered on server: {resp.read().decode()}")
         except urllib.error.HTTPError as e:
             HEADER.unlink()
             sys.exit(f"Server refused registration ({e.code}): {e.read().decode()}")
     elif args.server_dir:
-        server = Path(args.server_dir).resolve()
-        subprocess.run([sys.executable, "manage.py", *cmd], cwd=server, check=True)
+        cmd = ["add-device", device_id, device_key, "--claim-code", claim_code]
+        if args.name:
+            cmd += ["--name", args.name]
+        if args.owner:
+            cmd += ["--owner", args.owner]
+        subprocess.run([sys.executable, "manage.py", *cmd], cwd=Path(args.server_dir).resolve(), check=True)
     else:
-        print("\nRegister it on the server (run in the server folder):")
-        print("  python manage.py " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
-
-    if args.port:
-        cli = find_arduino_cli()
-        if not cli:
-            sys.exit("arduino-cli not found; build and upload from the Arduino IDE instead.")
-        subprocess.run([cli, "compile", "--fqbn", FQBN, "--upload", "-p", args.port, str(SKETCH)], check=True)
-        print(f"Flashed {device_id} to {args.port}")
+        print("\nNot registered: pass --server-url, --server-dir or --sql.")
 
 
 if __name__ == "__main__":
