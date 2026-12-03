@@ -20,8 +20,8 @@ final infoUuid = Guid('5f6d4f53-5f43-4f4e-4649-475f494e464f');
 
 const namePrefix = 'WQ-Setup-';
 
-/// Add a board: find one advertising "WQ-Setup-xxxxxxxx", pair with the PIN printed on
-/// its label, add it to this account with the claim code it shares over the encrypted
+/// Add a board: find one advertising "WQ-Setup-xxxxxxxx", pair with it (no PIN; the link
+/// is still encrypted), add it to this account with the claim code it shares over that
 /// link, send the Wi-Fi name + password, and watch it test the network.
 class ProvisionScreen extends StatefulWidget {
   const ProvisionScreen({super.key});
@@ -157,7 +157,7 @@ class _AddBoardFormState extends State<_AddBoardForm> {
   final _name = TextEditingController();
   final _ssid = TextEditingController();
   final _pass = TextEditingController();
-  String _status = 'Fill in the details, then tap Add board. You will be asked for the 6-digit PIN on the board label.';
+  String _status = 'Fill in the details, then tap Add board. If the phone asks to pair with the board, tap Pair.';
   _Step? _step;          // the step in progress, null when idle
   bool _claimed = false;
   bool _failed = false;
@@ -194,14 +194,14 @@ class _AddBoardFormState extends State<_AddBoardForm> {
       _set('Connecting to the board…');
       await dev.connect(timeout: const Duration(seconds: 15));
       // The board's characteristics need an encrypted link. Android shows the system
-      // pairing dialog here; enter the 6-digit PIN from the board's label. iOS asks
-      // automatically on the first encrypted read.
+      // pairing prompt here (no PIN to type: "Just Works" pairing). iOS pairs on the
+      // first encrypted read.
       if (Platform.isAndroid) {
-        _set('Pairing - enter the PIN from the board label');
+        _set('Pairing - tap Pair if the phone asks');
         try {
           await dev.createBond(timeout: 60);
         } catch (e) {
-          // Already paired from an earlier attempt is fine; a wrong PIN surfaces on the
+          // Already paired from an earlier attempt is fine; a failed pairing surfaces on the
           // encrypted read below.
           debugPrint('createBond: $e');
         }
@@ -215,8 +215,8 @@ class _AddBoardFormState extends State<_AddBoardForm> {
       try {
         info = jsonDecode(utf8.decode(await ch(infoUuid).read())) as Map<String, dynamic>;
       } catch (_) {
-        throw _Failure('Pairing failed. Check the PIN on the board label and try again '
-            '(if it keeps failing, forget "${dev.advName}" in the phone\'s Bluetooth settings).');
+        throw _Failure('Pairing failed. Tap Try again. If it keeps failing, forget "${dev.advName}" in the '
+            'phone\'s Bluetooth settings (it may remember the old PIN pairing), then try again.');
       }
       _deviceId = info['device_id'] as String?;
       final claimCode = info['claim_code'] as String?;
@@ -375,7 +375,7 @@ class _AddBoardFormState extends State<_AddBoardForm> {
           const SizedBox(height: 14),
           AppCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              _stepRow('Pair with the PIN on the label', _Step.pair),
+              _stepRow('Pair with the board', _Step.pair),
               _stepRow('Add to your account', _Step.claim),
               _stepRow('Connect the board to Wi-Fi', _Step.wifi),
               const SizedBox(height: 10),

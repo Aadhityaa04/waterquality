@@ -13,7 +13,7 @@
 ## How it fits together
 
 ```
-Phone app ──BLE (PIN-paired)──► board (first boot: Wi-Fi name+password → NVS, reboot)
+Phone app ──BLE (encrypted, no PIN)──► board (first boot: Wi-Fi name+password → NVS, reboot)
 board ──HTTPS, X-Device-Id + X-Device-Key──► FastAPI ──► SQLite
 Phone app ──HTTPS, Bearer JWT──► FastAPI (devices, readings, schedule)
 ```
@@ -75,9 +75,9 @@ $env:WQ_ADMIN_TOKEN = "<paste>"
 python tools/provision.py --owner alice --name "Tank 1" --server-url https://waterquality-api-hr8d.onrender.com --port COM16
 ```
 
-This writes `WaterQualityMonitorV2/device_secret.h` (id, 256-bit key, BLE PIN – git-ignored), registers the
+This writes `WaterQualityMonitorV2/device_secret.h` (id, 256-bit key, claim code – git-ignored), registers the
 device on the server (only a SHA-256 of the key is stored), and compiles + uploads with the
-`Huge APP (3MB No OTA)` partition scheme. Write the printed PIN on the board. Run it again with `--force` for the next board.
+`Huge APP (3MB No OTA)` partition scheme. Run it again with `--force` for the next board.
 
 Arduino libraries needed: ArduinoJson 7, Adafruit NeoPixel, OneWire, DallasTemperature (ESP32 core 3.x).
 

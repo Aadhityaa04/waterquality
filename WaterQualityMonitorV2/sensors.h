@@ -5,6 +5,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include "config.h"
+#include "log.h"
 
 struct SensorData {
   float ph = NAN;            // final pH (Modbus if valid, else analog)
@@ -42,6 +43,25 @@ void buildRequest(uint8_t *f, uint8_t addr, uint16_t reg, uint16_t count) {
   f[6] = c & 0xFF; f[7] = c >> 8;
 }
 
+// Logs a probe going offline / coming back (once per change, not every 2 s).
+void noteProbe(const char *name, uint8_t addr, bool ok, const char *why, int bytes) {
+  static uint8_t state[8] = {0};   // 0 unknown, 1 ok, 2 failing
+  uint8_t now = ok ? 1 : 2;
+  if (state[addr & 7] == now) return;
+  state[addr & 7] = now;
+  if (ok) LOG("SENSOR", "%s (Modbus addr %d) answering", name, addr);
+  else LOG("SENSOR", "%s (Modbus addr %d) not answering: %s (%d bytes back) - check wiring/power/address",
+           name, addr, why, bytes);
+}
+
+void dumpFrame(const char *dir, const uint8_t *b, int n) {
+#if LOG_MODBUS_RAW
+  char hex[64] = {0};
+  for (int i = 0; i < n && i < 20; i++) sprintf(hex + i * 3, "%02X ", b[i]);
+  LOG("MODBUS", "%s %s", dir, hex);
+#endif
+}
+
 int transact(const uint8_t *req, uint8_t *buf, uint32_t extraDelayMs = 0) {
   unsigned long t0 = millis();
   while (Serial2.available() && millis() - t0 < 50) { Serial2.read(); delay(1); }
@@ -59,6 +79,8 @@ int transact(const uint8_t *req, uint8_t *buf, uint32_t extraDelayMs = 0) {
     if (Serial2.available() > 0) { buf[n++] = Serial2.read(); delay(2); }
     else delay(1);
   }
+  dumpFrame("->", req, 8);
+  dumpFrame("<-", buf, n);
   return n;
 }
 
@@ -82,7 +104,11 @@ float readPhModbus() {
   uint8_t req[8], buf[20];
   buildRequest(req, PH_ADDR, 0, 2);
   int n = transact(req, buf);
-  if (n < 9 || buf[0] != PH_ADDR || buf[1] != 3 || buf[2] != 4 || !crcOk(buf, 9)) return -1;
+  if (n < 9 || buf[0] != PH_ADDR || buf[1] != 3 || buf[2] != 4 || !crcOk(buf, 9)) {
+    noteProbe("pH probe", PH_ADDR, false, n == 0 ? "no reply" : (n < 9 ? "short reply" : "bad frame/CRC"), n);
+    return -1;
+  }
+  noteProbe("pH probe", PH_ADDR, true, "", n);
   uint16_t le = buf[3] | (buf[4] << 8), be = (buf[3] << 8) | buf[4];
   if (phFormatIndex < 0) {
     float best = 0;
@@ -91,6 +117,8 @@ float readPhModbus() {
       if (s > best) { best = s; phFormatIndex = i; }
     }
     if (best <= 0) return -1;
+    LOG("SENSOR", "pH probe data format: %s-endian / %.0f", PH_FORMATS[phFormatIndex].bigEndian ? "big" : "little",
+        PH_FORMATS[phFormatIndex].divisor);
   }
   float ph = (PH_FORMATS[phFormatIndex].bigEndian ? be : le) / PH_FORMATS[phFormatIndex].divisor;
   return (ph < 0 || ph > 14) ? -1 : ph;
@@ -100,7 +128,11 @@ float readOrp() {
   uint8_t req[8], buf[20];
   buildRequest(req, ORP_ADDR, 0, 1);
   int n = transact(req, buf);
-  if (n < 7 || buf[0] != ORP_ADDR || buf[1] != 3 || buf[2] != 2 || !crcOk(buf, 7)) return NAN;
+  if (n < 7 || buf[0] != ORP_ADDR || buf[1] != 3 || buf[2] != 2 || !crcOk(buf, 7)) {
+    noteProbe("ORP probe", ORP_ADDR, false, n == 0 ? "no reply" : (n < 7 ? "short reply" : "bad frame/CRC"), n);
+    return NAN;
+  }
+  noteProbe("ORP probe", ORP_ADDR, true, "", n);
   int16_t v = (int16_t)((buf[3] << 8) | buf[4]);
   return (v < -1999 || v > 1999) ? NAN : (float)v;
 }
@@ -110,7 +142,11 @@ bool readDo(float &dOut, float &satOut) {
   uint8_t req[8], buf[20];
   buildRequest(req, DO_ADDR, 0, 6);
   int n = transact(req, buf, 100);
-  if (n < 17 || buf[0] != DO_ADDR || buf[1] != 3 || buf[2] != 12 || !crcOk(buf, 17)) return false;
+  if (n < 17 || buf[0] != DO_ADDR || buf[1] != 3 || buf[2] != 12 || !crcOk(buf, 17)) {
+    noteProbe("DO probe", DO_ADDR, false, n == 0 ? "no reply" : (n < 17 ? "short reply" : "bad frame/CRC"), n);
+    return false;
+  }
+  noteProbe("DO probe", DO_ADDR, true, "", n);
   float sat = beFloat(&buf[3]), d = beFloat(&buf[7]);
   if (d < 0 || d > 50) return false;
   dOut = d;
@@ -124,6 +160,8 @@ void begin() {
   digitalWrite(RS485_DE_PIN, LOW);
   analogSetAttenuation(ADC_11db);
   ds18b20.begin();
+  LOG("SENSOR", "RS-485 Modbus on RX %d / TX %d / DE %d at %d baud; DS18B20 on GPIO %d (%d found); analog pH on GPIO %d",
+      RS485_RX_PIN, RS485_TX_PIN, RS485_DE_PIN, MODBUS_BAUD, ONE_WIRE_PIN, ds18b20.getDeviceCount(), PH_ANALOG_PIN);
 }
 
 SensorData readAll() {
@@ -131,6 +169,11 @@ SensorData readAll() {
   ds18b20.requestTemperatures();
   float t = ds18b20.getTempCByIndex(0);
   s.temperature = (t == DEVICE_DISCONNECTED_C) ? NAN : t;
+  static int tempState = 0;
+  if (tempState != (isnan(s.temperature) ? 2 : 1)) {
+    tempState = isnan(s.temperature) ? 2 : 1;
+    LOG("SENSOR", "DS18B20 temperature probe %s", tempState == 1 ? "answering" : "not found - check GPIO wiring and 4.7k pull-up");
+  }
 
   long sum = 0;
   for (int i = 0; i < 10; i++) { sum += analogRead(PH_ANALOG_PIN); delay(10); }

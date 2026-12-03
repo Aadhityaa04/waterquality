@@ -34,4 +34,11 @@ static const char API_ROOT_CA[] = "";
 #define ORP_ADDR  2
 #define PH_ADDR   3
 
-#define FIRMWARE_VERSION "2.0.0"
+#define FIRMWARE_VERSION "2.1.0"
+
+// ---------------------------------------------------------------
+//  Serial logging (115200 baud)
+// ---------------------------------------------------------------
+#define LOG_SENSOR_EVERY_MS  10000   // sensor values (they are read every 2 s)
+#define LOG_STATUS_EVERY_MS  60000   // heartbeat: uptime, memory, Wi-Fi signal, queue, next send
+#define LOG_MODBUS_RAW       0       // 1 = print every Modbus frame (wiring/sensor debugging)

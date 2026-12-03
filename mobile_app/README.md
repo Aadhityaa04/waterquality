@@ -47,10 +47,12 @@ On the login screen enter the server URL (e.g. `https://waterquality-api-hr8d.on
 
 ## Setting up a board
 
-1. Flash the board with `tools/provision.py` – it prints a 6-digit **Bluetooth PIN**; stick it on the board.
+1. Flash the board with `tools/provision.py` (it registers the board on the server, with no owner yet).
 2. Power the board. A board with no Wi-Fi saved starts in setup mode and advertises `WQ-Setup-xxxxxxxx`.
    To re-enter setup mode later, hold the BOOT button (GPIO0) for 3 seconds while powering on.
-3. In the app: **Set up a board** → pick it → enter the PIN when the phone asks to pair → enter Wi-Fi name and password → **Send to board**.
+3. In the app: **Devices → Add a board** → pick it → name it, enter Wi-Fi name and password → **Add board** (tap **Pair** if the phone asks; there is no PIN). The board is added to your account, joins the Wi-Fi and restarts.
 4. The board tries the network for up to 20 s and reports `OK` (then reboots into normal mode) or `FAIL`.
 
-The Wi-Fi password travels over an encrypted, PIN-authenticated BLE link. The ESP32 only supports 2.4 GHz Wi-Fi.
+The Wi-Fi password travels over an encrypted BLE link (LE Secure Connections, no PIN). Without a PIN,
+someone within Bluetooth range while the board is in setup mode could add it first; a board that already
+has an owner cannot be taken over, and setup mode only runs on first boot or after a BOOT-button reset. The ESP32 only supports 2.4 GHz Wi-Fi.
