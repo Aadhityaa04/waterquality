@@ -43,7 +43,7 @@ In `android/app/build.gradle` set `minSdkVersion 21` (or higher).
 flutter run
 ```
 
-On the login screen enter the server URL (e.g. `https://waterquality-api.onrender.com`), username and password.
+On the login screen enter the server URL (e.g. `https://waterquality-api-hr8d.onrender.com`), username and password.
 
 ## Setting up a board
 

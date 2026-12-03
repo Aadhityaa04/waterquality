@@ -5,9 +5,8 @@
 
 // Base URL of the FastAPI server (no trailing slash).
 // Use https:// in production. http:// is fine on a local network for testing.
-// Render's default URL for the service named in render.yaml. If Render reports a
-// different URL after the first deploy (it adds a suffix when the name is taken), copy it here.
-#define API_BASE_URL "https://waterquality-api.onrender.com"
+// The Render service's URL (Render added the "-hr8d" suffix because the plain name was taken).
+#define API_BASE_URL "https://waterquality-api-hr8d.onrender.com"
 
 // Root CA of your server's TLS certificate (PEM). Leave empty to skip
 // certificate checking (testing only: the connection is encrypted but the

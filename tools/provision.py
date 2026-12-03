@@ -11,7 +11,7 @@ What it does
 
 Usage
   python tools/provision.py --owner alice --name "Tank 1" --server-dir server --port COM16
-  python tools/provision.py --owner alice --server-url https://waterquality-api.onrender.com --port COM16
+  python tools/provision.py --owner alice --server-url https://waterquality-api-hr8d.onrender.com --port COM16
 """
 import argparse
 import json
@@ -42,7 +42,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--name", default="", help="friendly name shown in the app")
     p.add_argument("--owner", help="username that may see this device")
-    p.add_argument("--server-url", help="e.g. https://waterquality-api.onrender.com (needs WQ_ADMIN_TOKEN env var)")
+    p.add_argument("--server-url", help="e.g. https://waterquality-api-hr8d.onrender.com (needs WQ_ADMIN_TOKEN env var)")
     p.add_argument("--server-dir", help="path to the server folder, to register the device directly")
     p.add_argument("--port", help="serial port to flash, e.g. COM16; omit to skip flashing")
     p.add_argument("--force", action="store_true", help="overwrite an existing device_secret.h")

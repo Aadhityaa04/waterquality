@@ -44,9 +44,10 @@ Locally the server uses SQLite; set `WQ_DATABASE_URL` to a Postgres URL and it u
    `git status` before the first push; the flash backup contains the old board's secrets.
 2. **Render** → New → **Blueprint** → pick the repo. When it asks for `WQ_DATABASE_URL`, paste the Neon connection
    string (Neon console → project → Connect). `WQ_JWT_SECRET` and `WQ_ADMIN_TOKEN` are generated for you.
-   Wait for the deploy, then open `https://<service>.onrender.com/health`.
-3. **URL**: the firmware uses `https://waterquality-api.onrender.com` (`WaterQualityMonitorV2/config.h`). If Render gave the
-   service a different URL, update `API_BASE_URL` before flashing, and use that URL for provisioning and the app login.
+   Wait for the deploy, then open `https://waterquality-api-hr8d.onrender.com/health`.
+3. **URL**: the live service is `https://waterquality-api-hr8d.onrender.com` (set as `API_BASE_URL` in
+   `WaterQualityMonitorV2/config.h`); use the same URL for provisioning and the app login. If the service is ever
+   recreated under a different URL, update `API_BASE_URL` before flashing.
    (Optional later: Settings → Custom Domains → `api.yourdomain.com` + a `CNAME api → <service>.onrender.com` record.)
 
 Free-tier behaviour: the API sleeps after 15 min idle and takes ~50 s to wake. The board waits up to 60 s and keeps
@@ -56,7 +57,7 @@ Create the first user once it is live (copy `WQ_ADMIN_TOKEN` from the service's 
 
 ```powershell
 $env:WQ_ADMIN_TOKEN = "<paste>"
-Invoke-RestMethod -Method Post -Uri https://<service>.onrender.com/api/v1/admin/users `
+Invoke-RestMethod -Method Post -Uri https://waterquality-api-hr8d.onrender.com/api/v1/admin/users `
   -Headers @{ "X-Admin-Token" = $env:WQ_ADMIN_TOKEN } -ContentType application/json `
   -Body '{"username":"alice","password":"choose-a-strong-one"}'
 ```
@@ -64,14 +65,14 @@ Invoke-RestMethod -Method Post -Uri https://<service>.onrender.com/api/v1/admin/
 ## 2. Point the firmware at the server
 
 Edit `WaterQualityMonitorV2/config.h`:
-- `API_BASE_URL` → `https://<service>.onrender.com`
+- `API_BASE_URL` → `https://waterquality-api-hr8d.onrender.com`
 - `API_ROOT_CA` → the root certificate of the server (recommended). Left empty, the board skips certificate checks – fine for a bench test only.
 
 ## 3. Provision + flash each board
 
 ```powershell
 $env:WQ_ADMIN_TOKEN = "<paste>"
-python tools/provision.py --owner alice --name "Tank 1" --server-url https://<service>.onrender.com --port COM16
+python tools/provision.py --owner alice --name "Tank 1" --server-url https://waterquality-api-hr8d.onrender.com --port COM16
 ```
 
 This writes `WaterQualityMonitorV2/device_secret.h` (id, 256-bit key, BLE PIN – git-ignored), registers the
