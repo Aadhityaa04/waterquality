@@ -1,0 +1,23 @@
+# Original board's flash dump and extracted strings: contain Wi-Fi, AWS and Firebase secrets
+backup/
+*.bin
+strings_*.txt
+
+# Ghidra project and decompiler output (large, derived from the flash dump)
+ghidra_work/
+
+# Per-board identity and credentials
+device_secret.h
+secrets.h
+.env
+
+# Server runtime
+*.db
+*.db-journal
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Flutter build output
+mobile_app/build/
+mobile_app/.dart_tool/

@@ -1,0 +1,24 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+# Free web service + free Neon Postgres (Neon project "waterquality", AWS Singapore).
+# The free plan has no persistent disk, so the data lives in Neon, not SQLite.
+# Free services sleep after 15 min idle and take ~50 s to wake; the board waits up
+# to 60 s and retries queued readings.
+services:
+  - type: web
+    name: waterquality-api
+    runtime: python
+    plan: free
+    region: singapore          # same region as the Neon project
+    rootDir: server
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: WQ_DATABASE_URL
+        sync: false            # Neon connection string; set in the Render dashboard, never committed
+      - key: WQ_JWT_SECRET
+        generateValue: true
+      - key: WQ_ADMIN_TOKEN
+        generateValue: true
