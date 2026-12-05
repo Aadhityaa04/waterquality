@@ -1,8 +1,10 @@
 import hmac
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,6 +24,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Water Quality API", version="1.0", lifespan=lifespan)
+
+# Browsers may call the API only from these origins (the web flasher in flasher/).
+# Comma-separated; the boards and the mobile app are not browsers and are unaffected.
+CORS_ORIGINS = [o.strip() for o in os.environ.get(
+    "WQ_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
+                   allow_headers=["Content-Type", "X-Admin-Token"])
 
 
 @app.get("/health")
@@ -78,7 +87,7 @@ def list_devices(user: User = Depends(current_user)):
 @app.post("/api/v1/devices/claim", response_model=DeviceOut)
 def claim_device(body: DeviceClaim, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Link a board to the signed-in user. The claim code comes from the board itself, over
-    the PIN-paired Bluetooth link, so only someone holding the board can claim it."""
+    the encrypted Bluetooth link, so only someone holding the board can claim it."""
     device = db.get(Device, body.device_id)
     if (device is None or device.claim_code_hash is None
             or not hmac.compare_digest(device.claim_code_hash, hash_device_key(body.claim_code))):

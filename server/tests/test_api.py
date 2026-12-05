@@ -149,3 +149,14 @@ def test_added_column_migration(tmp_path):
     finally:
         dbmod.engine = old
     assert "claim_code_hash" in {c["name"] for c in sa.inspect(eng).get_columns("devices")}
+
+
+def test_cors_for_web_flasher(client):
+    r = client.options("/api/v1/admin/devices", headers={
+        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,x-admin-token"})
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    r = client.options("/api/v1/admin/devices", headers={
+        "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+    assert "access-control-allow-origin" not in r.headers

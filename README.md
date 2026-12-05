@@ -6,7 +6,8 @@
 | `WaterQualityMonitorV2/` | New firmware: BLE first-boot setup, dual-core tasks, HTTPS to the FastAPI server. |
 | `server/` | FastAPI + SQLite API: boards post readings, the app reads them after login. |
 | `mobile_app/` | Flutter app: BLE setup of new boards + dashboard. See `mobile_app/README.md`. |
-| `tools/provision.py` | Gives a board its own id + secret key, registers it on the server, flashes it. |
+| `flasher/` | React web page (Chrome/Edge): flashes a board over USB, registers it, gives it its identity. |
+| `tools/provision.py` | The same from the command line. |
 | `render.yaml` | Render Blueprint for the server. |
 | `backup/` | Raw flash dump of the original board. **Contains the old Wi-Fi, AWS and Firebase secrets – never commit or share.** |
 
@@ -68,16 +69,28 @@ Edit `WaterQualityMonitorV2/config.h`:
 - `API_BASE_URL` → `https://waterquality-api-hr8d.onrender.com`
 - `API_ROOT_CA` → the root certificate of the server (recommended). Left empty, the board skips certificate checks – fine for a bench test only.
 
-## 3. Provision + flash each board
+## 3. Flash each board
+
+Every board runs the same firmware image; its identity (device id, 256-bit device key, claim code) is made
+when it is flashed, registered on the server (which stores only SHA-256 hashes) and sent to the board over
+USB, which keeps it in NVS. Nothing secret is compiled in or written to disk.
+
+**Web flasher** (Chrome or Edge), see `flasher/README.md`:
+
+```powershell
+cd flasher; npm install; npm run firmware; npm run dev    # then open http://localhost:5173
+```
+
+Paste the admin token, choose the board's port, click **Flash and register**.
+
+**Command line**:
 
 ```powershell
 $env:WQ_ADMIN_TOKEN = "<paste>"
-python tools/provision.py --owner alice --name "Tank 1" --server-url https://waterquality-api-hr8d.onrender.com --port COM16
+python tools/provision.py --name "Tank 1" --server-url https://waterquality-api-hr8d.onrender.com --port COM16
 ```
 
-This writes `WaterQualityMonitorV2/device_secret.h` (id, 256-bit key, claim code – git-ignored), registers the
-device on the server (only a SHA-256 of the key is stored), and compiles + uploads with the
-`Huge APP (3MB No OTA)` partition scheme. Run it again with `--force` for the next board.
+Partition scheme `Huge APP (3MB No OTA)`; the board then waits in Bluetooth setup mode to be added from the app.
 
 Arduino libraries needed: ArduinoJson 7, Adafruit NeoPixel, OneWire, DallasTemperature (ESP32 core 3.x).
 

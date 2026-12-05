@@ -4,7 +4,7 @@
 //   [   12.345] [WIFI ] c1 Connected to "MyNet", IP 192.168.1.20, RSSI -61 dBm
 //    ^ seconds since boot  ^ area  ^ CPU core
 //
-// Areas: BOOT, BLE, WIFI, TIME, HTTP, SCHED, SEND, SENSOR, STAT. Secrets (device key,
+// Areas: BOOT, IDENT, BLE, WIFI, TIME, HTTP, SCHED, SEND, SENSOR, STAT. Secrets (device key,
 // claim code, Wi-Fi password) are never printed. Set LOG_SENSOR_EVERY_MS / LOG_MODBUS_RAW
 // in config.h to change how chatty the sensor logs are.
 #include <Arduino.h>

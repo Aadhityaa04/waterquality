@@ -15,7 +15,8 @@
  *
  * Board: "LilyGO T-Display", Partition scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
  * Libraries: ArduinoJson 7, Adafruit NeoPixel, OneWire, DallasTemperature
- * Before building: run tools/provision.py to create device_secret.h.
+ * One firmware image for every board: the identity (device id, key, claim code) is
+ * written once over USB serial by the web flasher (flasher/) and kept in NVS; see identity.h.
  * Logs: Serial Monitor at 115200 baud (see log.h).
  */
 #include <WiFi.h>
@@ -35,14 +36,7 @@
 #include "log.h"
 #include "sensors.h"
 
-#if __has_include("device_secret.h")
-#include "device_secret.h"
-#else
-#error "device_secret.h missing: run  python tools/provision.py  to generate this board's identity"
-#endif
-#ifndef CLAIM_CODE
-#error "device_secret.h has no CLAIM_CODE: re-run  python tools/provision.py --force  (boards are now claimed from the app)"
-#endif
+#include "identity.h"
 
 // Defined before any function so the Arduino builder's auto-generated prototypes can see it.
 struct PendingReading { time_t ts; SensorData d; int index; };
@@ -138,8 +132,8 @@ bool apiRequest(const char *method, const String &path, const String &body, Stri
   // service wakes (~50 s), so wait up to 60 s. Failed uploads stay queued and are retried.
   http.setConnectTimeout(15000);
   http.setTimeout(60000);
-  http.addHeader("X-Device-Id", DEVICE_ID);
-  http.addHeader("X-Device-Key", DEVICE_KEY);
+  http.addHeader("X-Device-Id", gDeviceId);
+  http.addHeader("X-Device-Key", gDeviceKey);
   if (strcmp(method, "POST") == 0) {
     http.addHeader("Content-Type", "application/json");
     code = http.POST(body);
@@ -154,7 +148,7 @@ bool apiRequest(const char *method, const String &path, const String &body, Stri
               ms > 20000 ? " (server was asleep, Render free plan)" : "");
   else LOG("HTTP", "%s %s -> %d in %lu ms: %s%s", method, path.c_str(), code, (unsigned long)ms,
            response.substring(0, 160).c_str(),
-           code == 401 ? "  [board not registered, or wrong device key in device_secret.h]" :
+           code == 401 ? "  [board not registered, or board was not registered when it was flashed]" :
            code < 0    ? "  [no connection to the server]" : "");
   return ok;
 }
@@ -449,7 +443,7 @@ class WriteCallbacks : public BLECharacteristicCallbacks {
 
 void runSetupMode() {
   provisioningMode = true;
-  String name = String("WQ-Setup-") + String(DEVICE_ID).substring(3);
+  String name = String("WQ-Setup-") + gDeviceId.substring(3);
   LOG("BLE", "Setup mode: advertising as \"%s\" - open the app, Devices -> Add a board", name.c_str());
 
   BLEDevice::init(name.c_str());
@@ -480,8 +474,13 @@ void runSetupMode() {
   infoC->setCallbacks(new InfoCallbacks());
   // Readable only over the encrypted link: the claim code lets the app add this board to
   // the signed-in account (POST /api/v1/devices/claim).
-  infoC->setValue((String("{\"device_id\":\"") + DEVICE_ID + "\",\"claim_code\":\"" CLAIM_CODE
-                   "\",\"fw\":\"" FIRMWARE_VERSION "\"}").c_str());
+  JsonDocument info;
+  info["device_id"] = gDeviceId;
+  info["claim_code"] = gClaimCode;
+  info["fw"] = FIRMWARE_VERSION;
+  String infoJson;
+  serializeJson(info, infoJson);
+  infoC->setValue(infoJson.c_str());
   svc->start();
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(SVC_UUID);
@@ -535,13 +534,16 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println();
-  LOG("BOOT", "Water Quality Monitor v%s, device %s", FIRMWARE_VERSION, DEVICE_ID);
+  bool haveIdentity = identity::load();
+  LOG("BOOT", "Water Quality Monitor v%s, device %s", FIRMWARE_VERSION,
+      haveIdentity ? gDeviceId.c_str() : "(no identity yet)");
   LOG("BOOT", "Reset reason: %s | %s rev %d, %d cores, %lu MHz | flash %lu KB | heap %u free",
       resetReasonText(esp_reset_reason()), ESP.getChipModel(), ESP.getChipRevision(), ESP.getChipCores(),
       (unsigned long)ESP.getCpuFreqMHz(), (unsigned long)(ESP.getFlashChipSize() / 1024), ESP.getFreeHeap());
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);   // from eFuse; WiFi.macAddress() is zeros before Wi-Fi starts
   LOG("BOOT", "Wi-Fi MAC %s | server %s", macText(mac).c_str(), API_BASE_URL);
+  if (!haveIdentity) identity::waitForIdentity();   // never returns; restarts once saved
   dataMutex = xSemaphoreCreateMutex();
 
   if (resetButtonHeld()) {

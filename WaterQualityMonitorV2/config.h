@@ -34,7 +34,7 @@ static const char API_ROOT_CA[] = "";
 #define ORP_ADDR  2
 #define PH_ADDR   3
 
-#define FIRMWARE_VERSION "2.1.0"
+#define FIRMWARE_VERSION "2.2.0"
 
 // ---------------------------------------------------------------
 //  Serial logging (115200 baud)
